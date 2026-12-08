@@ -30,10 +30,15 @@ from .indexes import (
 
 T = TypeVar("T")
 
-MIN_SUPPORTED_SERVER_VERSION: tuple[int, ...] = (26, 11, 2)
-"""Oldest SereneDB server release this package supports."""
+MIN_SUPPORTED_SERVER_VERSION: tuple[int, ...] = (26, 12, 1)
+"""Oldest SereneDB server release this package supports.
 
-# ``SELECT version()`` reports e.g. ``PostgreSQL 18.3 (SereneDB 26.11.2)``; the
+From 26.12.1 every committed write is visible to the next search, including searches
+routed through an inverted index, so the package never refreshes the index. Older
+servers publish writes to the index about a second later.
+"""
+
+# ``SELECT version()`` reports e.g. ``PostgreSQL 18.6 (SereneDB 26.12.1)``; the
 # SereneDB part may carry a fourth component and a release-type suffix
 # (``26.09.1.1-lts``).
 _SERVER_VERSION_RE = re.compile(r"SereneDB\s+(\d+(?:\.\d+)*)")
@@ -220,7 +225,7 @@ class SereneDBEngine:
 
     @property
     def server_version(self) -> Optional[tuple[int, ...]]:
-        """SereneDB release of the connected server, e.g. ``(26, 11, 2)``.
+        """SereneDB release of the connected server, e.g. ``(26, 12, 1)``.
 
         ``None`` until the version check has run, and always ``None`` when the engine
         was created with ``ignore_db_version=True``.
@@ -354,19 +359,6 @@ class SereneDBEngine:
         # The pool sets row_factory=dict_row, so rows are dicts; psycopg's stubs cannot
         # see the dynamically-set factory and still type them as tuples.
         return cast(list[dict[str, Any]], rows)
-
-    async def _aexecute_autocommit(self, query: str) -> None:
-        """Execute a statement that cannot run inside a transaction (e.g. VACUUM)."""
-        await self._ensure_open()
-        async with self._pool.connection() as conn:
-            previous = conn.autocommit
-            await conn.set_autocommit(True)
-            try:
-                await conn.execute(query)
-            finally:
-                # The connection goes back to the pool; leaving it in autocommit would
-                # make a later SET LOCAL on it run outside any transaction.
-                await conn.set_autocommit(previous)
 
     @staticmethod
     def _escape_identifier(name: str) -> str:
@@ -646,34 +638,4 @@ class SereneDBEngine:
     def drop_table(self, table_name: str, *, schema_name: str = "public") -> None:
         self._run_as_sync(
             self._adrop_table(table_name=table_name, schema_name=schema_name)
-        )
-
-    # -- inverted-index refresh (eventual consistency) -------------------------------
-
-    async def _arefresh_table(
-        self, table_name: str, *, schema_name: str = "public"
-    ) -> None:
-        """Publish buffered writes to the inverted index so new rows are searchable.
-
-        SereneDB's inverted index is eventually consistent: rows written since the last
-        refresh are invisible to full-text and vector-index-routed queries until
-        refreshed. Call
-        this after ``add_texts``/``delete`` when the table has an inverted index.
-        """
-        schema_name = self._escape_identifier(schema_name)
-        table_name = self._escape_identifier(table_name)
-        await self._aexecute_autocommit(
-            f'VACUUM (REFRESH_TABLE) "{schema_name}"."{table_name}";'
-        )
-
-    async def arefresh_table(
-        self, table_name: str, *, schema_name: str = "public"
-    ) -> None:
-        await self._run_as_async(
-            self._arefresh_table(table_name=table_name, schema_name=schema_name)
-        )
-
-    def refresh_table(self, table_name: str, *, schema_name: str = "public") -> None:
-        self._run_as_sync(
-            self._arefresh_table(table_name=table_name, schema_name=schema_name)
         )

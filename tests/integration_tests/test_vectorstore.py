@@ -926,27 +926,24 @@ def test_relevance_scores_on_hybrid_store(hybrid_store):
     assert scores == sorted(scores, reverse=True)
 
 
-# -- sync_load (deferred inverted-index refresh) ---------------------------------------
+# -- visibility of writes ------------------------------------------------------------
 
 
-def test_sync_load_false_then_manual_refresh():
-    """sync_load=False skips the auto-refresh; a manual refresh publishes the rows.
-
-    We do NOT assert the rows are hidden before the refresh: SereneDB has a background
-    sync that may publish them on its own, so that would be flaky. What is reliable is
-    that an explicit refresh_table() succeeds and the rows are then visible.
-    """
-    table = f"lc_syncload_{uuid.uuid4().hex[:8]}"
+def test_writes_are_searchable_at_once():
+    """Rows an add commits and rows a delete removes show in the next search."""
+    table = f"lc_visible_{uuid.uuid4().hex[:8]}"
     engine = SereneDBEngine.from_connection_string(CONNINFO)
     engine.init_vectorstore_table(
         table, DIM, overwrite_existing=True, vector_index=IVFIndex()
     )
-    vs = SereneDBVectorStore.create_sync(engine, DetEmb(), table, sync_load=False)
+    vs = SereneDBVectorStore.create_sync(engine, DetEmb(), table)
     try:
-        vs.add_texts(["alpha", "beta", "gamma"])
-        engine.refresh_table(table)  # caller publishes explicitly; must not raise
-        after = [d.page_content for d in vs.similarity_search("alpha", k=5)]
-        assert "alpha" in after
+        ids = vs.add_texts(["alpha", "beta", "gamma"])
+        found = [d.page_content for d in vs.similarity_search("alpha", k=5)]
+        assert sorted(found) == ["alpha", "beta", "gamma"]
+        vs.delete(ids=[ids[0]])
+        found = [d.page_content for d in vs.similarity_search("alpha", k=5)]
+        assert sorted(found) == ["beta", "gamma"]
     finally:
         engine.drop_table(table)
         engine.close()
@@ -1080,8 +1077,8 @@ def test_metadata_index_columns_subset():
 def test_default_index_skips_unindexable_column_at_table_creation():
     """Building the index with the table must not fail on an unindexable column type.
 
-    ``price`` is DECIMAL (not inverted-indexable); the default index-all case skips it
-    silently, while ``category`` (TEXT) is still indexed and pushes down.
+    ``ttl`` is INTERVAL, which the inverted index rejects; the default index-all case
+    skips it silently, while ``category`` (TEXT) is still indexed and pushes down.
     """
     table = f"lc_mi_skip_{uuid.uuid4().hex[:8]}"
     engine = SereneDBEngine.from_connection_string(CONNINFO)
@@ -1089,14 +1086,14 @@ def test_default_index_skips_unindexable_column_at_table_creation():
         table,
         DIM,
         overwrite_existing=True,
-        metadata_columns=[Column("category", "TEXT"), Column("price", "DECIMAL(10,2)")],
+        metadata_columns=[Column("category", "TEXT"), Column("ttl", "INTERVAL")],
         vector_index=IVFIndex(distance_strategy=DistanceStrategy.COSINE_DISTANCE),
-    )  # must NOT raise despite the DECIMAL column
+    )  # must NOT raise despite the INTERVAL column
     vs = SereneDBVectorStore.create_sync(
         engine,
         DetEmb(),
         table,
-        metadata_columns=["category", "price"],
+        metadata_columns=["category", "ttl"],
         distance_strategy=DistanceStrategy.COSINE_DISTANCE,
     )
     try:
@@ -1104,19 +1101,19 @@ def test_default_index_skips_unindexable_column_at_table_creation():
         vs.add_texts(
             ["a", "b"],
             metadatas=[
-                {"category": "x", "price": 1.5},
-                {"category": "y", "price": 2.5},
+                {"category": "x", "ttl": "1 day"},
+                {"category": "y", "ttl": "2 days"},
             ],
         )
-        # category is indexed, price was skipped; filters on both still return the
-        # right rows (price runs as a residual filter).
+        # category is indexed, ttl was skipped; filters on both still return the
+        # right rows (ttl runs as a residual filter).
         assert [
             d.page_content
             for d in vs.similarity_search("a", k=5, filter={"category": "x"})
         ] == ["a"]
         assert [
             d.page_content
-            for d in vs.similarity_search("a", k=5, filter={"price": 1.5})
+            for d in vs.similarity_search("a", k=5, filter={"ttl": "1 day"})
         ] == ["a"]
     finally:
         engine.drop_table(table)
@@ -1135,18 +1132,18 @@ def test_default_index_skips_unindexable_column_at_apply():
         table,
         DIM,
         overwrite_existing=True,
-        metadata_columns=[Column("category", "TEXT"), Column("price", "DECIMAL(10,2)")],
+        metadata_columns=[Column("category", "TEXT"), Column("ttl", "INTERVAL")],
     )
     vs = SereneDBVectorStore.create_sync(
         engine,
         DetEmb(),
         table,
-        metadata_columns=["category", "price"],
+        metadata_columns=["category", "ttl"],
         distance_strategy=DistanceStrategy.COSINE_DISTANCE,
     )
     try:
         vs.add_texts(["a", "b"], metadatas=[{"category": "x"}, {"category": "y"}])
-        # Default (metadata_index=None): must not raise; skips the DECIMAL column.
+        # Default (metadata_index=None): must not raise; skips the INTERVAL column.
         vs.apply_vector_index(
             IVFIndex(distance_strategy=DistanceStrategy.COSINE_DISTANCE)
         )
@@ -1168,18 +1165,18 @@ def test_explicit_unindexable_column_surfaces_db_error():
         table,
         DIM,
         overwrite_existing=True,
-        metadata_columns=[Column("price", "DECIMAL(10,2)")],
+        metadata_columns=[Column("ttl", "INTERVAL")],
     )
     vs = SereneDBVectorStore.create_sync(
         engine,
         DetEmb(),
         table,
-        metadata_columns=["price"],
+        metadata_columns=["ttl"],
         distance_strategy=DistanceStrategy.COSINE_DISTANCE,
-        metadata_index=MetadataIndexConfig(columns=[MetadataColumnIndex("price")]),
+        metadata_index=MetadataIndexConfig(columns=[MetadataColumnIndex("ttl")]),
     )
     try:
-        with pytest.raises(Exception):
+        with pytest.raises(psycopg.Error):
             vs.apply_vector_index(
                 IVFIndex(distance_strategy=DistanceStrategy.COSINE_DISTANCE)
             )
