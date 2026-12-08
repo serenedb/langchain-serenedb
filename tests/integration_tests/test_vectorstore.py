@@ -4,6 +4,7 @@ Set ``SERENEDB_CONNINFO`` to point at a running instance (default targets port 7
 Tests are skipped if the database is unreachable.
 """
 
+import asyncio
 import hashlib
 import math
 import os
@@ -643,6 +644,71 @@ def test_init_if_not_exists_is_idempotent():
     finally:
         engine.drop_table(table)
         engine.close()
+
+
+# -- ignore_metadata_columns -----------------------------------------------------------
+
+
+@pytest.fixture
+def ignore_table():
+    """Table with metadata columns ``category`` and ``price`` and the JSON column."""
+    table = f"lc_ignore_{uuid.uuid4().hex[:8]}"
+    engine = SereneDBEngine.from_connection_string(CONNINFO)
+    engine.init_vectorstore_table(
+        table,
+        DIM,
+        overwrite_existing=True,
+        metadata_columns=[Column("category", "TEXT"), Column("price", "INT")],
+    )
+    yield engine, table
+    engine.drop_table(table)
+    engine.close()
+
+
+def _assert_price_ignored(vs, table):
+    """``category`` is a metadata column; ``price`` goes to the JSON column instead."""
+    vs.add_texts(["a"], metadatas=[{"category": "x", "price": 5, "extra": 1}])
+    doc = vs.similarity_search("a", k=1)[0]
+    assert doc.metadata == {"category": "x", "price": 5, "extra": 1}
+    with psycopg.connect(CONNINFO) as conn:
+        row = conn.execute(f'SELECT category, price FROM "{table}"').fetchone()
+    assert row == ("x", None)
+    found = vs.similarity_search("a", k=5, filter={"category": "x"})
+    assert [d.page_content for d in found] == ["a"]
+
+
+def test_ignore_metadata_columns_with_create_sync(ignore_table):
+    engine, table = ignore_table
+    vs = SereneDBVectorStore.create_sync(
+        engine, DetEmb(), table, ignore_metadata_columns=["price"]
+    )
+    _assert_price_ignored(vs, table)
+
+
+def test_ignore_metadata_columns_with_async_create(ignore_table):
+    engine, table = ignore_table
+    vs = asyncio.run(
+        SereneDBVectorStore.create(
+            engine, DetEmb(), table, ignore_metadata_columns=["price"]
+        )
+    )
+    _assert_price_ignored(vs, table)
+
+
+def test_ignore_metadata_columns_rejects_bad_arguments(ignore_table):
+    engine, table = ignore_table
+    with pytest.raises(ValueError, match="nope"):
+        SereneDBVectorStore.create_sync(
+            engine, DetEmb(), table, ignore_metadata_columns=["nope"]
+        )
+    with pytest.raises(ValueError, match="both"):
+        SereneDBVectorStore.create_sync(
+            engine,
+            DetEmb(),
+            table,
+            metadata_columns=["category"],
+            ignore_metadata_columns=["price"],
+        )
 
 
 # -- JSON metadata-column filter tests -------------------------------------------------

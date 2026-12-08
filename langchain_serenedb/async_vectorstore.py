@@ -339,6 +339,10 @@ class AsyncSereneDBVectorStore(VectorStore):
         Validates the requested columns against ``information_schema.columns``. Note
         that SereneDB reports a ``FLOAT[N]`` embedding column with ``data_type =
         'ARRAY'``.
+
+        ``ignore_metadata_columns`` is the alternative to ``metadata_columns``: every
+        column of the table becomes a metadata column except the id, content, embedding
+        and JSON metadata columns and the columns listed.
         """
         if metadata_columns is None:
             metadata_columns = []
@@ -386,14 +390,20 @@ class AsyncSereneDBVectorStore(VectorStore):
             if column not in columns:
                 raise ValueError(f"Metadata column, {column}, does not exist.")
 
-        all_columns = columns
         if ignore_metadata_columns:
             for column in ignore_metadata_columns:
-                del all_columns[column]
-            del all_columns[id_column]
-            del all_columns[content_column]
-            del all_columns[embedding_column]
-            metadata_columns = list(all_columns.keys())
+                if column not in columns:
+                    raise ValueError(
+                        f"Ignored metadata column, {column}, does not exist."
+                    )
+            not_metadata = {
+                id_column,
+                content_column,
+                embedding_column,
+                metadata_json_column,
+                *ignore_metadata_columns,
+            }
+            metadata_columns = [c for c in columns if c not in not_metadata]
 
         # Map each metadata column to its reported SQL type (from information_schema), so
         # the default index-all case can skip columns whose type the inverted index can't
