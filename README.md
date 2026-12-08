@@ -25,7 +25,7 @@ Requires Python 3.10+ and a SereneDB server 26.12.1 or newer.
 ## Quickstart (engine + table)
 
 ```python
-from langchain_serenedb import SereneDBEngine, IVFIndex
+from langchain_serenedb import HybridIndexConfig, IVFIndex, SereneDBEngine
 
 engine = SereneDBEngine.from_connection_string(
     "host=127.0.0.1 port=7890 user=postgres dbname=postgres"
@@ -38,7 +38,7 @@ engine.init_vectorstore_table(table_name="my_docs", vector_size=768)
 # accelerated from the start:
 engine.init_vectorstore_table("my_docs", 768, vector_index=IVFIndex())
 #   ...or the combined full-text + vector index for hybrid search:
-#   engine.init_vectorstore_table("my_docs", 768, hybrid_search_config=HybridSearchConfig())
+#   engine.init_vectorstore_table("my_docs", 768, hybrid_index_config=HybridIndexConfig())
 ```
 
 > **Tip:** for a large bulk load, SereneDB trains better IVF clusters if you create the
