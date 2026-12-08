@@ -582,7 +582,12 @@ class AsyncSereneDBVectorStore(VectorStore):
 
     # -- search ----------------------------------------------------------------------
 
-    def _select_columns(self, *, include_embedding: bool = True) -> str:
+    def _select_columns(self, *, include_embedding: bool = False) -> str:
+        """Columns a query reads to build documents.
+
+        ``Document`` has no field for the embedding, so it is read only when the caller
+        uses the vectors itself (MMR compares candidates by them).
+        """
         columns = [self.id_column, self.content_column]
         if include_embedding:
             columns.append(self.embedding_column)
@@ -623,11 +628,15 @@ class AsyncSereneDBVectorStore(VectorStore):
         *,
         limit: int,
         filter: Optional[dict] = None,
+        include_embedding: bool = False,
     ) -> list[dict[str, Any]]:
-        """Run a dense (ANN) similarity query and return raw rows with a distance."""
+        """Run a dense (ANN) similarity query and return raw rows with a distance.
+
+        The rows carry the embedding only with ``include_embedding=True``.
+        """
         dim = len(embedding)
         search_function = self.distance_strategy.search_function
-        column_names = self._select_columns()
+        column_names = self._select_columns(include_embedding=include_embedding)
 
         safe_filter, filter_dict = (None, None)
         if filter and isinstance(filter, dict):
@@ -936,7 +945,9 @@ class AsyncSereneDBVectorStore(VectorStore):
         **kwargs: Any,
     ) -> list[tuple[Document, float]]:
         fetch_k = fetch_k if fetch_k is not None else self.fetch_k
-        rows = await self._adense_query(embedding, limit=fetch_k, filter=filter)
+        rows = await self._adense_query(
+            embedding, limit=fetch_k, filter=filter, include_embedding=True
+        )
 
         k = k if k is not None else self.k
         lambda_mult = lambda_mult if lambda_mult is not None else self.lambda_mult
