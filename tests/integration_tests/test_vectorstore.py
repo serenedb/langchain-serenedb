@@ -397,6 +397,30 @@ def test_mmr(store):
     assert any(d.page_content == "the quick brown fox" for d in res)
 
 
+def test_embedding_is_read_only_for_mmr(store, monkeypatch):
+    """Document has no embedding field, so only MMR, which compares vectors, reads it."""
+    vs, ids = store
+    inner = vs._SereneDBVectorStore__vs  # the AsyncSereneDBVectorStore it wraps
+    read_columns: list[set] = []
+    run_query = inner._aquery
+
+    async def recording_query(*args, **kwargs):
+        rows = await run_query(*args, **kwargs)
+        read_columns.append({col for row in rows for col in row})
+        return rows
+
+    monkeypatch.setattr(inner, "_aquery", recording_query)
+
+    assert len(vs.similarity_search("the quick brown fox", k=2)) == 2
+    assert len(vs.get_by_ids(ids[:2])) == 2
+    assert len(read_columns) == 2
+    assert all(inner.embedding_column not in cols for cols in read_columns)
+
+    read_columns.clear()
+    assert len(vs.max_marginal_relevance_search("the quick", k=2, fetch_k=3)) == 2
+    assert any(inner.embedding_column in cols for cols in read_columns)
+
+
 @pytest.fixture
 def hybrid_store():
     table = f"lc_htest_{uuid.uuid4().hex[:8]}"
