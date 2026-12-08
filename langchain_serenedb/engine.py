@@ -30,10 +30,15 @@ from .indexes import (
 
 T = TypeVar("T")
 
-MIN_SUPPORTED_SERVER_VERSION: tuple[int, ...] = (26, 11, 3)
-"""Oldest SereneDB server release this package supports."""
+MIN_SUPPORTED_SERVER_VERSION: tuple[int, ...] = (26, 12, 1)
+"""Oldest SereneDB server release this package supports.
 
-# ``SELECT version()`` reports e.g. ``PostgreSQL 18.3 (SereneDB 26.11.2)``; the
+From 26.12.1 every committed write is visible to the next search, including searches
+routed through an inverted index, so the package never refreshes the index. Older
+servers publish writes to the index about a second later.
+"""
+
+# ``SELECT version()`` reports e.g. ``PostgreSQL 18.6 (SereneDB 26.12.1)``; the
 # SereneDB part may carry a fourth component and a release-type suffix
 # (``26.09.1.1-lts``).
 _SERVER_VERSION_RE = re.compile(r"SereneDB\s+(\d+(?:\.\d+)*)")
@@ -220,7 +225,7 @@ class SereneDBEngine:
 
     @property
     def server_version(self) -> Optional[tuple[int, ...]]:
-        """SereneDB release of the connected server, e.g. ``(26, 11, 2)``.
+        """SereneDB release of the connected server, e.g. ``(26, 12, 1)``.
 
         ``None`` until the version check has run, and always ``None`` when the engine
         was created with ``ignore_db_version=True``.

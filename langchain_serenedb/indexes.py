@@ -442,12 +442,13 @@ def _quote_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-# Base SQL types SereneDB's inverted index accepts as a verbatim scalar member (verified
-# on serenedb 26.06.3). Used ONLY as a safety net for the default "index every metadata
-# column" case: an auto-selected column whose type is not in this set is silently skipped
-# so the auto-built index can't fail at CREATE INDEX. Explicitly configured columns are
-# NOT filtered — there the database decides. Notably unindexable: NUMERIC/DECIMAL/HUGEINT,
-# UUID, INTERVAL, VARIANT.
+# Base SQL types the default "index every metadata column" case puts in the inverted
+# index as a verbatim scalar member. Used ONLY as a safety net there: an auto-selected
+# column whose type is not in this set is silently skipped so the auto-built index can't
+# fail at CREATE INDEX, and filters on it run against the table instead. Explicitly
+# configured columns are NOT filtered — there the database decides. SereneDB 26.12.1
+# rejects INTERVAL and VARIANT columns in an inverted index. It accepts NUMERIC/DECIMAL,
+# HUGEINT and UUID, but they are not in this set, so the default index skips them too.
 INDEXABLE_METADATA_TYPES = frozenset(
     {
         "TEXT", "VARCHAR", "CHAR", "CHARACTER", "BPCHAR", "STRING",

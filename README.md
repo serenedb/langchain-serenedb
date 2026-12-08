@@ -20,7 +20,7 @@ It maps the integration onto SereneDB's native capabilities:
 pip install langchain-serenedb
 ```
 
-Requires Python 3.10+.
+Requires Python 3.10+ and a SereneDB server 26.12.1 or newer.
 
 ## Quickstart (engine + table)
 

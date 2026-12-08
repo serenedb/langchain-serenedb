@@ -1077,8 +1077,8 @@ def test_metadata_index_columns_subset():
 def test_default_index_skips_unindexable_column_at_table_creation():
     """Building the index with the table must not fail on an unindexable column type.
 
-    ``price`` is DECIMAL (not inverted-indexable); the default index-all case skips it
-    silently, while ``category`` (TEXT) is still indexed and pushes down.
+    ``ttl`` is INTERVAL, which the inverted index rejects; the default index-all case
+    skips it silently, while ``category`` (TEXT) is still indexed and pushes down.
     """
     table = f"lc_mi_skip_{uuid.uuid4().hex[:8]}"
     engine = SereneDBEngine.from_connection_string(CONNINFO)
@@ -1086,14 +1086,14 @@ def test_default_index_skips_unindexable_column_at_table_creation():
         table,
         DIM,
         overwrite_existing=True,
-        metadata_columns=[Column("category", "TEXT"), Column("price", "DECIMAL(10,2)")],
+        metadata_columns=[Column("category", "TEXT"), Column("ttl", "INTERVAL")],
         vector_index=IVFIndex(distance_strategy=DistanceStrategy.COSINE_DISTANCE),
-    )  # must NOT raise despite the DECIMAL column
+    )  # must NOT raise despite the INTERVAL column
     vs = SereneDBVectorStore.create_sync(
         engine,
         DetEmb(),
         table,
-        metadata_columns=["category", "price"],
+        metadata_columns=["category", "ttl"],
         distance_strategy=DistanceStrategy.COSINE_DISTANCE,
     )
     try:
@@ -1101,19 +1101,19 @@ def test_default_index_skips_unindexable_column_at_table_creation():
         vs.add_texts(
             ["a", "b"],
             metadatas=[
-                {"category": "x", "price": 1.5},
-                {"category": "y", "price": 2.5},
+                {"category": "x", "ttl": "1 day"},
+                {"category": "y", "ttl": "2 days"},
             ],
         )
-        # category is indexed, price was skipped; filters on both still return the
-        # right rows (price runs as a residual filter).
+        # category is indexed, ttl was skipped; filters on both still return the
+        # right rows (ttl runs as a residual filter).
         assert [
             d.page_content
             for d in vs.similarity_search("a", k=5, filter={"category": "x"})
         ] == ["a"]
         assert [
             d.page_content
-            for d in vs.similarity_search("a", k=5, filter={"price": 1.5})
+            for d in vs.similarity_search("a", k=5, filter={"ttl": "1 day"})
         ] == ["a"]
     finally:
         engine.drop_table(table)
@@ -1132,18 +1132,18 @@ def test_default_index_skips_unindexable_column_at_apply():
         table,
         DIM,
         overwrite_existing=True,
-        metadata_columns=[Column("category", "TEXT"), Column("price", "DECIMAL(10,2)")],
+        metadata_columns=[Column("category", "TEXT"), Column("ttl", "INTERVAL")],
     )
     vs = SereneDBVectorStore.create_sync(
         engine,
         DetEmb(),
         table,
-        metadata_columns=["category", "price"],
+        metadata_columns=["category", "ttl"],
         distance_strategy=DistanceStrategy.COSINE_DISTANCE,
     )
     try:
         vs.add_texts(["a", "b"], metadatas=[{"category": "x"}, {"category": "y"}])
-        # Default (metadata_index=None): must not raise; skips the DECIMAL column.
+        # Default (metadata_index=None): must not raise; skips the INTERVAL column.
         vs.apply_vector_index(
             IVFIndex(distance_strategy=DistanceStrategy.COSINE_DISTANCE)
         )
@@ -1165,18 +1165,18 @@ def test_explicit_unindexable_column_surfaces_db_error():
         table,
         DIM,
         overwrite_existing=True,
-        metadata_columns=[Column("price", "DECIMAL(10,2)")],
+        metadata_columns=[Column("ttl", "INTERVAL")],
     )
     vs = SereneDBVectorStore.create_sync(
         engine,
         DetEmb(),
         table,
-        metadata_columns=["price"],
+        metadata_columns=["ttl"],
         distance_strategy=DistanceStrategy.COSINE_DISTANCE,
-        metadata_index=MetadataIndexConfig(columns=[MetadataColumnIndex("price")]),
+        metadata_index=MetadataIndexConfig(columns=[MetadataColumnIndex("ttl")]),
     )
     try:
-        with pytest.raises(Exception):
+        with pytest.raises(psycopg.Error):
             vs.apply_vector_index(
                 IVFIndex(distance_strategy=DistanceStrategy.COSINE_DISTANCE)
             )
